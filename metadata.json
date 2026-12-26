@@ -1,0 +1,6 @@
+{
+  "name": "XRN AI",
+  "description": "Your Intelligent AI Companion — native Android Gemini streaming chat with Firebase Auth and Cloud Firestore.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

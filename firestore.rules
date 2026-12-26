@@ -1,0 +1,247 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // Shared hardened helper primitives
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isValidTimestamp(ts) {
+      return ts is timestamp && ts <= request.time;
+    }
+
+    function isValidModelId(modelId) {
+      return modelId is string &&
+        modelId in ['gemini-4-hydrogen', 'gemini-3.8-flash', 'gemini-3.5-flash-lite'];
+    }
+
+    // Entity Validation Blueprints
+    function isValidUserProfile(data) {
+      return data.uid is string && data.uid.size() >= 1 && data.uid.size() <= 128 &&
+        data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 80 &&
+        data.email is string && data.email.size() <= 160 &&
+        (!('photoUrl' in data) || data.photoUrl == null || (data.photoUrl is string && data.photoUrl.size() <= 500)) &&
+        data.role is string && data.role == 'user' &&
+        isValidModelId(data.preferredModel) &&
+        isValidTimestamp(data.createdAt) &&
+        isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidConversation(data) {
+      return data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128 &&
+        data.title is string && data.title.size() >= 1 && data.title.size() <= 120 &&
+        isValidModelId(data.modelId) &&
+        data.messageCount is int && data.messageCount >= 0 && data.messageCount <= 10000 &&
+        data.lastMessagePreview is string && data.lastMessagePreview.size() <= 240 &&
+        isValidTimestamp(data.createdAt) &&
+        isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidMessage(data) {
+      return data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128 &&
+        data.role is string && data.role in ['user', 'model'] &&
+        data.content is string && data.content.size() >= 1 && data.content.size() <= 32000 &&
+        data.modelId is string && data.modelId.size() >= 1 && data.modelId.size() <= 64 &&
+        data.attachedImage is bool &&
+        data.stopped is bool &&
+        isValidTimestamp(data.createdAt);
+    }
+
+    function isValidMemory(data) {
+      return data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128 &&
+        data.title is string && data.title.size() >= 1 && data.title.size() <= 80 &&
+        data.content is string && data.content.size() >= 1 && data.content.size() <= 500 &&
+        data.category is string && data.category in ['preference', 'style', 'project', 'context'] &&
+        data.active is bool &&
+        isValidTimestamp(data.createdAt) &&
+        isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidUsage(data) {
+      return data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128 &&
+        data.dateKey is string && data.dateKey.size() == 10 && data.dateKey.matches('^\\d{4}-\\d{2}-\\d{2}$') &&
+        data.requestCount is int && data.requestCount >= 0 && data.requestCount <= 10000 &&
+        isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidFeedback(data) {
+      return data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128 &&
+        data.category is string && data.category in ['bug', 'feature', 'safety', 'general'] &&
+        data.message is string && data.message.size() >= 1 && data.message.size() <= 1000 &&
+        isValidTimestamp(data.createdAt);
+    }
+
+    // 1. User Profiles (PII strictly owner-only; role cannot be escalated by client)
+    match /users/{userId} {
+      allow get: if isSignedIn() && isValidId(userId) && request.auth.uid == userId;
+      allow list: if false;
+
+      allow create: if isSignedIn() &&
+        isValidId(userId) &&
+        request.auth.uid == userId &&
+        incoming().keys().hasAll(['uid', 'displayName', 'email', 'role', 'preferredModel', 'createdAt', 'updatedAt']) &&
+        incoming().keys().hasOnly(['uid', 'displayName', 'email', 'photoUrl', 'role', 'preferredModel', 'createdAt', 'updatedAt']) &&
+        isValidUserProfile(incoming()) &&
+        incoming().uid == request.auth.uid;
+
+      allow update: if isSignedIn() &&
+        isValidId(userId) &&
+        isValidUserProfile(incoming()) &&
+        request.auth.uid == userId &&
+        incoming().uid == existing().uid &&
+        incoming().role == existing().role &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'email', 'photoUrl', 'preferredModel', 'updatedAt']);
+
+      allow delete: if isSignedIn() && isValidId(userId) && request.auth.uid == userId;
+    }
+
+    // 2. Conversations (strictly owner-scoped)
+    match /conversations/{conversationId} {
+      allow get: if isSignedIn() && isValidId(conversationId) && existing().userId == request.auth.uid;
+      allow list: if isSignedIn() && existing().userId == request.auth.uid;
+
+      allow create: if isSignedIn() &&
+        isValidId(conversationId) &&
+        incoming().keys().hasAll(['userId', 'title', 'modelId', 'messageCount', 'lastMessagePreview', 'createdAt', 'updatedAt']) &&
+        incoming().keys().hasOnly(['userId', 'title', 'modelId', 'messageCount', 'lastMessagePreview', 'createdAt', 'updatedAt']) &&
+        isValidConversation(incoming()) &&
+        incoming().userId == request.auth.uid;
+
+      allow update: if isSignedIn() &&
+        isValidId(conversationId) &&
+        isValidConversation(incoming()) &&
+        existing().userId == request.auth.uid &&
+        incoming().userId == existing().userId &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['title', 'modelId', 'messageCount', 'lastMessagePreview', 'updatedAt']);
+
+      allow delete: if isSignedIn() && isValidId(conversationId) && existing().userId == request.auth.uid;
+
+      // 3. Messages subcollection (denormalized userId for fast zero-lookup list rules)
+      match /messages/{messageId} {
+        allow get: if isSignedIn() &&
+          isValidId(conversationId) &&
+          isValidId(messageId) &&
+          existing().userId == request.auth.uid;
+        allow list: if isSignedIn() && existing().userId == request.auth.uid;
+
+        allow create: if isSignedIn() &&
+          isValidId(conversationId) &&
+          isValidId(messageId) &&
+          incoming().keys().hasAll(['userId', 'role', 'content', 'modelId', 'attachedImage', 'stopped', 'createdAt']) &&
+          incoming().keys().hasOnly(['userId', 'role', 'content', 'modelId', 'attachedImage', 'stopped', 'createdAt']) &&
+          isValidMessage(incoming()) &&
+          incoming().userId == request.auth.uid &&
+          exists(/databases/$(database)/documents/conversations/$(conversationId)) &&
+          get(/databases/$(database)/documents/conversations/$(conversationId)).data.userId == request.auth.uid;
+
+        allow update: if isSignedIn() &&
+          isValidId(conversationId) &&
+          isValidId(messageId) &&
+          isValidMessage(incoming()) &&
+          existing().userId == request.auth.uid &&
+          incoming().userId == existing().userId &&
+          incoming().role == existing().role &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['content', 'stopped']);
+
+        allow delete: if isSignedIn() &&
+          isValidId(conversationId) &&
+          isValidId(messageId) &&
+          existing().userId == request.auth.uid;
+      }
+    }
+
+    // 4. Memories (Stage 5 user-isolated AI memories)
+    match /memories/{memoryId} {
+      allow get: if isSignedIn() && isValidId(memoryId) && existing().userId == request.auth.uid;
+      allow list: if isSignedIn() && existing().userId == request.auth.uid;
+
+      allow create: if isSignedIn() &&
+        isValidId(memoryId) &&
+        incoming().keys().hasAll(['userId', 'title', 'content', 'category', 'active', 'createdAt', 'updatedAt']) &&
+        incoming().keys().hasOnly(['userId', 'title', 'content', 'category', 'active', 'createdAt', 'updatedAt']) &&
+        isValidMemory(incoming()) &&
+        incoming().userId == request.auth.uid;
+
+      allow update: if isSignedIn() &&
+        isValidId(memoryId) &&
+        isValidMemory(incoming()) &&
+        existing().userId == request.auth.uid &&
+        incoming().userId == existing().userId &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['title', 'content', 'category', 'active', 'updatedAt']);
+
+      allow delete: if isSignedIn() && isValidId(memoryId) && existing().userId == request.auth.uid;
+    }
+
+    // 5. Usage records (owner-scoped daily request counters)
+    match /usage/{usageId} {
+      allow get: if isSignedIn() && isValidId(usageId) && existing().userId == request.auth.uid;
+      allow list: if isSignedIn() && existing().userId == request.auth.uid;
+
+      allow create: if isSignedIn() &&
+        isValidId(usageId) &&
+        incoming().keys().hasAll(['userId', 'dateKey', 'requestCount', 'updatedAt']) &&
+        incoming().keys().hasOnly(['userId', 'dateKey', 'requestCount', 'updatedAt']) &&
+        isValidUsage(incoming()) &&
+        incoming().userId == request.auth.uid;
+
+      allow update: if isSignedIn() &&
+        isValidId(usageId) &&
+        isValidUsage(incoming()) &&
+        existing().userId == request.auth.uid &&
+        incoming().userId == existing().userId &&
+        incoming().dateKey == existing().dateKey &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['requestCount', 'updatedAt']);
+
+      allow delete: if false;
+    }
+
+    // 6. Feedback reports (authenticated create, owner read only)
+    match /feedback/{feedbackId} {
+      allow get: if isSignedIn() && isValidId(feedbackId) && existing().userId == request.auth.uid;
+      allow list: if isSignedIn() && existing().userId == request.auth.uid;
+
+      allow create: if isSignedIn() &&
+        isValidId(feedbackId) &&
+        incoming().keys().hasAll(['userId', 'category', 'message', 'createdAt']) &&
+        incoming().keys().hasOnly(['userId', 'category', 'message', 'createdAt']) &&
+        isValidFeedback(incoming()) &&
+        incoming().userId == request.auth.uid;
+
+      allow update, delete: if false;
+    }
+
+    // 7. System Config (read-only for authenticated users; write restricted to console/server)
+    match /system_config/{configId} {
+      allow get: if isSignedIn() && isValidId(configId);
+      allow list: if isSignedIn();
+      allow create, update, delete: if false;
+    }
+
+    // 8. Admin Audit Logs (strictly denied to all client SDKs)
+    match /admin_logs/{logId} {
+      allow read, write: if false;
+    }
+  }
+}

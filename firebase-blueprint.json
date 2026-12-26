@@ -1,0 +1,131 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Authenticated XRN AI user profile stored per UID.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "description": "Firebase Auth UID matching document ID." },
+        "displayName": { "type": "string", "description": "Display name (1-80 chars)." },
+        "email": { "type": "string", "description": "Email address from Google Sign-In (0-160 chars)." },
+        "photoUrl": { "type": "string", "description": "Optional profile photo URL (0-500 chars)." },
+        "role": { "type": "string", "enum": ["user"], "description": "Client-immutable role; elevated only server-side." },
+        "preferredModel": {
+          "type": "string",
+          "enum": ["gemini-4-hydrogen", "gemini-3.8-flash", "gemini-3.5-flash-lite"],
+          "description": "Preferred Gemini model ID."
+        },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp written with FieldValue.serverTimestamp()." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp written with FieldValue.serverTimestamp()." }
+      },
+      "required": ["uid", "displayName", "email", "role", "preferredModel", "createdAt", "updatedAt"]
+    },
+    "Conversation": {
+      "title": "Conversation",
+      "description": "User-owned AI chat conversation thread.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "Owner Firebase Auth UID." },
+        "title": { "type": "string", "description": "Conversation title (1-120 chars)." },
+        "modelId": {
+          "type": "string",
+          "enum": ["gemini-4-hydrogen", "gemini-3.8-flash", "gemini-3.5-flash-lite"],
+          "description": "Active Gemini model ID."
+        },
+        "messageCount": { "type": "integer", "description": "Number of persisted messages (0-10000)." },
+        "lastMessagePreview": { "type": "string", "description": "Short preview snippet of the latest message (0-240 chars)." },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp written with FieldValue.serverTimestamp()." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp written with FieldValue.serverTimestamp()." }
+      },
+      "required": ["userId", "title", "modelId", "messageCount", "lastMessagePreview", "createdAt", "updatedAt"]
+    },
+    "ChatMessage": {
+      "title": "ChatMessage",
+      "description": "Single user or Gemini model turn within a conversation.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "Denormalized owner UID for flat rule evaluation." },
+        "role": { "type": "string", "enum": ["user", "model"], "description": "Message author role." },
+        "content": { "type": "string", "description": "Markdown text content (1-32000 chars)." },
+        "modelId": { "type": "string", "description": "Model ID used for this turn (1-64 chars)." },
+        "attachedImage": { "type": "boolean", "description": "True when the user turn included an inline image." },
+        "stopped": { "type": "boolean", "description": "True when streaming generation was stopped early." },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp written with FieldValue.serverTimestamp()." }
+      },
+      "required": ["userId", "role", "content", "modelId", "attachedImage", "stopped", "createdAt"]
+    },
+    "MemoryItem": {
+      "title": "MemoryItem",
+      "description": "User-approved preference or fact for Stage 5 AI memory.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "Owner Firebase Auth UID." },
+        "title": { "type": "string", "description": "Short memory label (1-80 chars)." },
+        "content": { "type": "string", "description": "Memory text (1-500 chars)." },
+        "category": { "type": "string", "enum": ["preference", "style", "project", "context"], "description": "Memory category." },
+        "active": { "type": "boolean", "description": "Whether this memory is included in prompts." },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp." }
+      },
+      "required": ["userId", "title", "content", "category", "active", "createdAt", "updatedAt"]
+    },
+    "UsageRecord": {
+      "title": "UsageRecord",
+      "description": "Per-user daily AI request usage counter.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "Owner Firebase Auth UID." },
+        "dateKey": { "type": "string", "description": "UTC date string YYYY-MM-DD." },
+        "requestCount": { "type": "integer", "description": "Total AI requests on this date." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp." }
+      },
+      "required": ["userId", "dateKey", "requestCount", "updatedAt"]
+    },
+    "FeedbackReport": {
+      "title": "FeedbackReport",
+      "description": "User-submitted feedback or issue report.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "Reporter Firebase Auth UID." },
+        "category": { "type": "string", "enum": ["bug", "feature", "safety", "general"], "description": "Report category." },
+        "message": { "type": "string", "description": "Feedback body (1-1000 chars)." },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp." }
+      },
+      "required": ["userId", "category", "message", "createdAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "User profile document strictly accessible by its owner."
+    },
+    "/conversations/{conversationId}": {
+      "schema": { "$ref": "#/entities/Conversation" },
+      "description": "Root collection of conversations isolated by userId."
+    },
+    "/conversations/{conversationId}/messages/{messageId}": {
+      "schema": { "$ref": "#/entities/ChatMessage" },
+      "description": "Ordered message turns belonging to a conversation with denormalized userId."
+    },
+    "/memories/{memoryId}": {
+      "schema": { "$ref": "#/entities/MemoryItem" },
+      "description": "Stage 5 user-controlled AI memories isolated by userId."
+    },
+    "/usage/{usageId}": {
+      "schema": { "$ref": "#/entities/UsageRecord" },
+      "description": "Personal daily usage records isolated by userId."
+    },
+    "/feedback/{feedbackId}": {
+      "schema": { "$ref": "#/entities/FeedbackReport" },
+      "description": "User feedback and safety reports."
+    },
+    "/system_config/{configId}": {
+      "schema": "object",
+      "description": "Server-managed system configuration; read-only for authenticated users."
+    },
+    "/admin_logs/{logId}": {
+      "schema": "object",
+      "description": "Server-only administrative audit logs; blocked for all clients."
+    }
+  }
+}
